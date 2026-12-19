@@ -1,0 +1,9 @@
+# /etc/malscan-kvmnode.conf — semua variabel opsional, menimpa bawaan skrip
+# JAM=72
+# VM_DIRS="/home/vm-pool /var/lib/libvirt/images /var/virtualizor/kvm /home/backup"
+# EXTRA_VM_DIRS="/data/vm"
+# ALLOW_SSH_FROM="192.0.2.10 198.51.100."
+# ALLOW_SHELL_USERS="root mysql emps"
+# ALLOW_LISTEN_PROC="$ALLOW_LISTEN_PROC zabbix_agentd"
+# SUID_DIKENAL="$SUID_DIKENAL /usr/local/bin/alat-saya"
+# INTEGRITAS_DIKENAL="$INTEGRITAS_DIKENAL /usr/lib/python3.9/site-packages/paket/berkas.py"

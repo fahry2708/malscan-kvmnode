@@ -1,0 +1,4 @@
+# nama   host         port  user
+node01   192.0.2.11   22    root
+node02   192.0.2.12   22    root
+node03   192.0.2.13   2222  root
