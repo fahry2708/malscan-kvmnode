@@ -1,6 +1,6 @@
 # malscan-kvmnode
 
-Pemeriksa **malware, rootkit, dan ransomware** untuk node hypervisor **KVM** (Virtualizor, libvirt, dan sejenisnya) dalam satu skrip Bash, plus skrip untuk menjalankannya ke banyak node sekaligus lewat SSH.
+Pemeriksa **kesehatan server, malware, rootkit, dan ransomware** untuk node hypervisor **KVM** (Virtualizor, libvirt, dan sejenisnya) dalam satu skrip Bash, plus skrip untuk menjalankannya ke banyak node sekaligus lewat SSH.
 
 **Default hanya-baca**: tidak ada berkas sistem yang diubah, dipindah, atau dihapus. Yang ditulis hanya laporan di `/opt/malscan-kvmnode/hasil/` dan (bila diminta) baseline/canary di `/var/lib/malscan-kvmnode/`.
 
@@ -23,12 +23,13 @@ Dibuat untuk node produksi yang sedang melayani banyak VPS: berjalan dengan prio
 
 | # | Bagian | Isi pemeriksaan |
 |---|---|---|
+| 0 | **Kesehatan server** | beban CPU, RAM & swap, disk & inode penuh, filesystem jadi read-only, RAID software (mdadm) & hardware (storcli/perccli, ssacli), SMART (termasuk disk di belakang MegaRAID/PERC), error di log kernel (I/O disk, filesystem, memori ECC, machine check, OOM, lockup, reset kontroler), service gagal, sinkron NTP, kernel baru yang menunggu reboot, proses zombie, VM paused/tidak normal, libvirt mati, error & kecepatan kartu jaringan, bonding, tabel conntrack, suhu CPU, file descriptor |
 | 1 | Akun & akses | user UID 0 selain root, user tanpa password, user non-sistem dengan shell, perubahan `passwd`/`shadow`/`sudoers`, sudo `NOPASSWD`, kunci SSH (`authorized_keys`, `authorized_keys2`, `command=`, `~/.ssh/rc`, `sshrc`), `AuthorizedKeysFile`/`AuthorizedKeysCommand` tidak standar, login SSH berhasil per IP & metode, root login pakai password |
-| 2 | Proses | miner kripto (xmrig, kinsing, kdevtmpfsi, stratum, …), proses yang menyamar jadi kernel thread (`[kworker]` palsu), program yang jalan dari `/tmp`, `/dev/shm`, `memfd`, folder tersembunyi, program yang sudah dihapus tapi masih jalan, reverse/bind shell (shell dengan stdin socket TCP, `/dev/tcp`, `bash -i`, gsocket, socat, `nc -e`), `LD_PRELOAD` di lingkungan proses, **proses tersembunyi** (ada di `/proc` tapi tidak di `ps`), CPU tinggi di luar proses VM |
+| 2 | Proses | miner kripto (xmrig, kinsing, kdevtmpfsi, stratum, `rx/0`, alamat wallet Monero, …), proses yang menyamar jadi kernel thread (`[kworker]` palsu), program yang jalan dari `/tmp`, `/dev/shm`, `memfd`, folder tersembunyi, program yang sudah dihapus tapi masih jalan, reverse/bind shell (shell dengan stdin socket TCP, `/dev/tcp`, `bash -i`, gsocket, socat, `nc -e`), `LD_PRELOAD` di lingkungan proses, **proses tersembunyi** (ada di `/proc` tapi tidak di `ps`), CPU tinggi di luar proses VM |
 | 3 | Jaringan | port listen oleh proses tak dikenal, koneksi keluar ke port pool miner, daftar koneksi keluar per proses, antarmuka promiscuous (sniffer), `/etc/hosts` yang membelokkan domain penting |
 | 4 | Rootkit & kernel | `/etc/ld.so.preload`, **modul kernel tersembunyi** (ada di `/sys/module` tapi tidak di `lsmod`), modul bukan dari paket, nama modul rootkit dikenal (Diamorphine, Reptile, Suterusu, …), kernel tainted, berkas rootkit dikenal, berkas biasa di `/dev`, modul PAM bukan dari paket, `pam_exec` |
 | 5 | Persistence | cron (sistem, user, `at`), unit & drop-in systemd bukan dari paket, `rc.local`, skrip login (`profile`, `bashrc`), aturan udev dengan `RUN`, `modprobe install`, motd/autostart |
-| 6 | Berkas | program ELF & skrip berbahaya di folder sementara, folder tersembunyi/bernama menyamar (`...`, `. `), program baru di folder sistem yang bukan dari paket, SUID/SGID bukan dari paket, berkas terkunci `chattr +i`, perkakas sistem (`ps`, `ss`, `ls`, …) yang diganti, riwayat shell dimatikan/dihapus, log kosong |
+| 6 | Berkas | sisa miner (`config.json` xmrig, `SHA256SUMS` rilis xmrig), jejak pemasangan miner di riwayat shell, program ELF & skrip berbahaya di folder sementara, folder tersembunyi/bernama menyamar (`...`, `. `), program baru di folder sistem yang bukan dari paket, SUID/SGID bukan dari paket, berkas terkunci `chattr +i`, perkakas sistem (`ps`, `ss`, `ls`, …) yang diganti, riwayat shell dimatikan/dihapus, log kosong |
 | 7 | Integritas paket | `rpm -Va` / `dpkg --verify`: isi program, pustaka, unit systemd, PAM, dan modul Python yang berubah dari paket aslinya |
 | 8 | Panel/web | webshell PHP di Virtualizor/EMPS dan folder web (berkas ionCube resmi dilewati), PHP di `.ico`, user web yang menjalankan shell |
 | 9 | **Ransomware** | catatan tebusan (nama + isi), berkas berekstensi ransomware (LockBit, Babyk, Akira, Royal, BlackCat, ESXiArgs, Play, Medusa, …), **header disk VM & backup** (qcow2, img/raw, gz, zst, tar, `.inf` Virtualizor) yang berubah jadi data acak, konfigurasi VM & berkas teks penting yang jadi biner, proses asing yang membuka disk VM, ledakan perubahan berkas, berkas canary, perkakas enkripsi yang sedang jalan |
@@ -60,12 +61,14 @@ chmod 700 /opt/malscan-kvmnode/malscan-kvmnode.sh
 /opt/malscan-kvmnode/malscan-kvmnode.sh --cepat    # tanpa rpm -Va & SUID seluruh disk
 /opt/malscan-kvmnode/malscan-kvmnode.sh --jam 24   # "baru diubah" = 24 jam terakhir
 /opt/malscan-kvmnode/malscan-kvmnode.sh -q         # hanya ringkasan
+/opt/malscan-kvmnode/malscan-kvmnode.sh --kesehatan # hanya kesehatan server
 ```
 
 | Opsi | Arti |
 |---|---|
 | `--cepat` | lewati verifikasi paket & pencarian SUID seluruh disk |
 | `--tanpa-rpm` | lewati verifikasi paket saja |
+| `--kesehatan` | hanya periksa kesehatan server |
 | `--jam N` | jendela "baru diubah" dalam jam (bawaan 72) |
 | `--clamav` | ikut jalankan `clamscan` pada folder rawan |
 | `--baseline` | simpan kondisi sekarang sebagai acuan |
@@ -101,7 +104,34 @@ node03           TINGGI           2       3     18
 node03: miner: proses miner kripto: pid=4242 uid=0 comm=kdevtmpfsi exe=/tmp/kdevtmpfsi ...
 ```
 
-`nodes.conf` dan `hasil-node/` tidak ikut masuk git.
+`nodes.conf`, `jalankan-semua.conf`, dan `hasil-node/` tidak ikut masuk git.
+
+### Email harian
+
+Salin contoh konfigurasi lalu isi alamat dan server SMTP:
+
+```bash
+cp jalankan-semua.conf.example jalankan-semua.conf
+chmod 600 jalankan-semua.conf
+```
+
+```bash
+EMAIL_KE="admin@example.com noc@example.com"   # boleh lebih dari satu, dipisah spasi
+EMAIL_DARI="malscan-kvmnode@example.com"
+SMTP_HOST="smtp.example.com"
+SMTP_PORT=587                                  # 25, 587 (STARTTLS), atau 465 (SSL)
+SMTP_USER="malscan@example.com"                # kosongkan bila relay tanpa login
+SMTP_PASS="..."
+EMAIL_HANYA_MASALAH=0                          # 1 = kirim hanya bila ada masalah
+```
+
+Subjek email diberi tanda `[TINGGI]`, `[SEDANG]`, atau `[BERSIH]`. Isinya tabel semua node (beserta beban, RAM, disk, dan jumlah VM), lalu semua temuan TINGGI dan SEDANG. Laporan lengkap tiap node ikut dilampirkan.
+
+Jadwalkan setiap hari dengan `contrib/cron-jalankan-semua`:
+
+```bash
+cp contrib/cron-jalankan-semua /etc/cron.d/malscan-kvmnode
+```
 
 ## Baseline dan canary
 

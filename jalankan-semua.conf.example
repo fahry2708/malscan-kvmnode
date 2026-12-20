@@ -1,0 +1,8 @@
+# Salin ke jalankan-semua.conf (folder yang sama dengan jalankan-semua.sh).
+EMAIL_KE="admin@example.com noc@example.com"
+EMAIL_DARI="malscan-kvmnode@example.com"
+SMTP_HOST="smtp.example.com"
+SMTP_PORT=25            # 587 = STARTTLS, 465 = SSL
+SMTP_USER=""            # isi bila server SMTP butuh login
+SMTP_PASS=""
+EMAIL_HANYA_MASALAH=0   # 1 = kirim hanya bila ada TINGGI/SEDANG/gagal

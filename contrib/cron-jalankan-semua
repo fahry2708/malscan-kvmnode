@@ -1,0 +1,4 @@
+# /etc/cron.d/malscan-kvmnode — di server yang menjalankan jalankan-semua.sh
+# Pindai semua node setiap hari jam 06:30 lalu kirim email ringkasan.
+# Atur jamnya agar tidak bentrok dengan jadwal backup VM.
+30 6 * * * root /opt/malscan-kvmnode/jalankan-semua.sh -j 3 > /opt/malscan-kvmnode/jalan-terakhir.log 2>&1

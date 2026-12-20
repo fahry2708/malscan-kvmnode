@@ -10,7 +10,7 @@
 #        <dir>/hasil/<waktu>/ringkasan.txt
 # Kode keluar: 0 bersih, 1 ada SEDANG, 2 ada TINGGI.
 # =============================================================================
-VERSION="1.0.0"
+VERSION="1.1.0"
 set -uo pipefail
 export LC_ALL=C
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -29,7 +29,7 @@ ALLOW_DISK_PROC="qemu-kvm qemu-system-x86 qemu-img qemu-nbd gzip pigz gunzip zst
 ALLOW_SHELL_USERS="root mysql emps"
 # IP/prefix yang biasa login SSH (dipisah spasi, awalan string). Kosong = hanya dilaporkan INFO
 ALLOW_SSH_FROM=""
-MINER_PORTS="3333 3334 3335 3336 3357 4444 5555 5556 5588 5730 6099 6666 7777 7778 8000 8001 8888 8899 9000 9999 10001 10343 12222 13333 14433 14444 15555 17777 18081 19999 20580 23333 25000 30000 33333 43843 45560 45700 55555"
+MINER_PORTS="1111 1123 10128 10191 20128 3333 3334 3335 3336 3357 4444 5555 5556 5588 5730 6099 6666 7777 7778 8000 8001 8888 8899 9000 9999 10001 10343 12222 13333 14433 14444 15555 17777 18081 19999 20580 23333 25000 30000 33333 43843 45560 45700 55555"
 RANSOM_EXT="locked encrypted enc crypt crypted crypz cryp1 lockbit lockbit3 babyk akira royal royal_w blackcat alphv basta blacksuit esxiargs args play hive conti clop cl0p medusa rhysida qilin agenda 8base phobos makop eking devos elbie faust djvu stop ragnar ragnarok revil sodinokibi mallox fargo targetcompany ryuk darkside blackmatter cuba avoslocker vice hellokitty monti trigona nokoyawa cactus lynx kraken mimic snatch ransomhub dragonforce helldown interlock fog hunters termite sarcoma kill killsec nefilim avaddon ransom pay2key wannacry wncry wcry"
 # berkas paket yang memang diubah oleh panel (dilaporkan INFO, bukan TINGGI)
 INTEGRITAS_DIKENAL="/usr/lib/python3.9/site-packages/websockify/websocketproxy.py /usr/lib/python3.6/site-packages/websockify/websocketproxy.py"
@@ -51,6 +51,7 @@ Pemakaian: malscan-kvmnode [opsi]
 
   (tanpa opsi)        pindai lengkap, hanya-baca
   --cepat             lewati rpm/dpkg verify & pencarian SUID seluruh disk
+  --kesehatan         hanya periksa kesehatan server (disk, RAM, RAID, log kernel, dll)
   --tanpa-rpm         lewati verifikasi paket saja
   --jam N             jendela "baru diubah" dalam jam (bawaan $JAM)
   --clamav            ikut jalankan clamscan pada folder rawan (bila terpasang)
@@ -69,6 +70,7 @@ EOF
 while [ $# -gt 0 ]; do
   case "$1" in
     --cepat) CEPAT=1; SKIP_RPM=1 ;;
+    --kesehatan) MODE=kesehatan ;;
     --tanpa-rpm) SKIP_RPM=1 ;;
     --jam) JAM="${2:?}"; shift ;;
     --clamav) CLAMAV=1 ;;
@@ -119,7 +121,7 @@ ada() { command -v "$1" >/dev/null 2>&1; }
 
 # pola baris perintah/berkas yang mencurigakan (persistence, downloader, reverse shell)
 POLA_JAHAT='(curl|wget|fetch)[^|;]*\|[[:space:]]*(ba|da|z)?sh|base64[[:space:]]+-{1,2}d|\becho[[:space:]]+[A-Za-z0-9+/=]{60,}|/dev/(tcp|udp)/|\bnc(at)?\b.*[[:space:]]-[ec][[:space:]]|socat[^#]*exec|python[23]?[^#]*(pty\.spawn|socket\.socket)|perl[^#]*-e[^#]*socket|php[^#]*-r[^#]*fsockopen|bash[[:space:]]+-i|/tmp/\.|/dev/shm/|/var/tmp/\.|chattr[[:space:]]+\+[ia]|xmrig|kinsing|kdevtmpfsi|stratum\+tcp|--donate-level|gs-netcat|gsocket|\bmkfifo\b.*\bnc\b|LD_PRELOAD='
-POLA_MINER='xmrig|xmr-stak|minerd|cpuminer|kdevtmpfsi|kinsing|kthreaddk|kthreaddi|watchbog|sysupdate|networkservice|dbused|c3pool|nanopool|minexmr|supportxmr|hashvault|moneroocean|stratum\+(tcp|ssl)|--donate-level|cryptonight|randomx|ethminer|t-rex|lolminer|nbminer|phoenixminer|srbminer|gminer|teamredminer|nheqminer|xmrminer|\bxmr\b'
+POLA_MINER='rx/0|herominers|--coin[= ]|\b4[0-9AB][1-9A-HJ-NP-Za-km-z]{93}\b|xmrig|xmr-stak|minerd|cpuminer|kdevtmpfsi|kinsing|kthreaddk|kthreaddi|watchbog|sysupdate|networkservice|dbused|c3pool|nanopool|minexmr|supportxmr|hashvault|moneroocean|stratum\+(tcp|ssl)|--donate-level|cryptonight|randomx|ethminer|t-rex|lolminer|nbminer|phoenixminer|srbminer|gminer|teamredminer|nheqminer|xmrminer|\bxmr\b'
 
 # ---------- daftar berkas milik paket (untuk "bukan dari paket") ------------
 PKG=none
@@ -161,9 +163,150 @@ if [ "$MODE" = canary ]; then
   exit 0
 fi
 
+
+# =============================================================================
+# 0. Kesehatan server
+# =============================================================================
+cek_kesehatan() {
+judul "0. Kesehatan server"
+local ncpu load1 l
+ncpu=$(nproc 2>/dev/null || echo 1)
+read -r load1 _ < /proc/loadavg
+l=$(awk -v a="$load1" -v c="$ncpu" 'BEGIN{printf "%.2f", a/c}')
+KES_RING="uptime $(uptime -p 2>/dev/null | sed 's/^up //'), load $load1/$ncpu cpu"
+if awk -v x="$l" 'BEGIN{exit !(x>2)}'; then lapor SEDANG kesehatan "beban sangat tinggi: load $load1 untuk $ncpu CPU (${l}x)"
+elif awk -v x="$l" 'BEGIN{exit !(x>1)}'; then lapor INFO kesehatan "beban tinggi: load $load1 untuk $ncpu CPU (${l}x)"; fi
+# memori & swap
+local mt ma st sf mp sp
+mt=$(awk '/^MemTotal:/{print $2}' /proc/meminfo); ma=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
+st=$(awk '/^SwapTotal:/{print $2}' /proc/meminfo); sf=$(awk '/^SwapFree:/{print $2}' /proc/meminfo)
+mp=$(( (mt-ma)*100/mt )); KES_RING="$KES_RING, RAM terpakai ${mp}% dari $((mt/1048576)) GB"
+[ "$mp" -ge 95 ] && lapor TINGGI kesehatan "RAM hampir habis: terpakai ${mp}% (tersedia $((ma/1024)) MB)"
+[ "$mp" -ge 90 ] && [ "$mp" -lt 95 ] && lapor SEDANG kesehatan "RAM terpakai ${mp}% (tersedia $((ma/1024)) MB)"
+if [ "${st:-0}" -gt 0 ]; then sp=$(( (st-sf)*100/st )); [ "$sp" -ge 50 ] && lapor SEDANG kesehatan "swap terpakai ${sp}% dari $((st/1024)) MB"; fi
+# disk & inode
+local dmax=0
+while read -r fs size used avail pct mnt; do
+  p=${pct%\%}; [ "$p" -gt "$dmax" ] && dmax=$p
+  if [ "$p" -ge 95 ]; then lapor TINGGI kesehatan "disk $mnt hampir penuh: $pct (sisa $avail, $fs)"
+  elif [ "$p" -ge 90 ]; then lapor SEDANG kesehatan "disk $mnt terpakai $pct (sisa $avail)"
+  elif [ "$p" -ge 85 ]; then lapor INFO kesehatan "disk $mnt terpakai $pct (sisa $avail)"; fi
+done < <(df -hPT -x tmpfs -x devtmpfs -x overlay -x squashfs -x efivarfs -x nfs -x nfs4 -x fuse.sshfs 2>/dev/null | awk 'NR>1{print $1,$3,$4,$5,$6,$7}')
+KES_RING="$KES_RING, disk tertinggi ${dmax}%"
+df -iP -x tmpfs -x devtmpfs -x overlay -x squashfs -x efivarfs -x vfat 2>/dev/null | awk 'NR>1 && $5+0>=90 {print $6, $5}' | while read -r m p; do
+  lapor SEDANG kesehatan "inode $m terpakai $p"
+done
+# filesystem yang jadi read-only
+findmnt -rno TARGET,FSTYPE,OPTIONS 2>/dev/null | awk '$2 ~ /^(ext[234]|xfs|btrfs|zfs)$/ && $3 ~ /(^|,)ro(,|$)/ {print $1}' | while read -r m; do
+  lapor TINGGI kesehatan "filesystem $m READ-ONLY (biasanya karena error disk)"
+done
+# RAID software
+if [ -r /proc/mdstat ] && grep -q '^md' /proc/mdstat; then
+  grep -A1 '^md' /proc/mdstat | grep -E '\[[U_]*_[U_]*\]' | while read -r l; do lapor TINGGI kesehatan "RAID software degraded: $l"; done
+  grep -qE 'resync|recovery|reshape' /proc/mdstat && lapor INFO kesehatan "RAID software sedang resync/recovery"
+fi
+# RAID hardware (PERC/MegaRAID/HPE) bila perkakasnya ada
+local rc
+for rc in storcli64 storcli perccli64 perccli; do
+  ada $rc || continue
+  $rc /call/vall show 2>/dev/null | awk '$1 ~ /^[0-9]+\/[0-9]+$/ && $3 != "Optl" {print}' | while read -r l; do lapor TINGGI kesehatan "virtual disk RAID tidak Optimal ($rc): $l"; done
+  $rc /call/eall/sall show 2>/dev/null | awk '$1 ~ /^[0-9]+:[0-9]+$/ && $3 !~ /^(Onln|GHS|DHS|JBOD|UGood)$/ {print}' | while read -r l; do lapor TINGGI kesehatan "disk fisik bermasalah ($rc): $l"; done
+  $rc /call/eall/sall show 2>/dev/null | awk '$1 ~ /^[0-9]+:[0-9]+$/ && $3 == "UGood" && $6 ~ /F/ {print}' | while read -r l; do lapor SEDANG kesehatan "disk berstatus Foreign/UGood ($rc): $l"; done
+  break
+done
+ada ssacli && ssacli ctrl all show config 2>/dev/null | grep -iE 'Failed|Degraded|Rebuilding|Predictive' | while read -r l; do lapor TINGGI kesehatan "RAID HPE: $l"; done
+# SMART (disk langsung & di belakang MegaRAID)
+if ada smartctl; then
+  smartctl --scan-open 2>/dev/null | awk '{print $1, $3}' | while read -r dev typ; do
+    o=$(smartctl -H -A -d "$typ" "$dev" 2>/dev/null)
+    echo "$o" | grep -qE 'self-assessment test result: FAILED|SMART Health Status: [^O]' && lapor TINGGI kesehatan "SMART GAGAL: $dev ($typ)"
+    echo "$o" | awk '$9=="FAILING_NOW"{print $2}' | while read -r a; do lapor TINGGI kesehatan "SMART $dev: atribut $a FAILING_NOW"; done
+    for a in Reallocated_Sector_Ct Current_Pending_Sector Offline_Uncorrectable; do
+      v=$(echo "$o" | awk -v a="$a" '$2==a{print $10}'); [ -n "$v" ] && [ "$v" -gt 0 ] 2>/dev/null && lapor SEDANG kesehatan "SMART $dev: $a=$v"
+    done
+    v=$(echo "$o" | awk -F: '/grown defect list/{gsub(/ /,"",$2);print $2}'); [ -n "$v" ] && [ "$v" -gt 10 ] 2>/dev/null && lapor SEDANG kesehatan "SMART $dev: grown defect $v"
+    v=$(echo "$o" | awk '/Percentage Used:/{print $3}' | tr -d %); [ -n "$v" ] && [ "$v" -ge 90 ] 2>/dev/null && lapor SEDANG kesehatan "SSD NVMe $dev aus ${v}%"
+  done
+else
+  lapor INFO kesehatan "smartctl tidak terpasang (dnf install smartmontools) — kesehatan fisik disk tidak dicek"
+fi
+# log kernel: error disk/filesystem, memori, OOM, lockup
+if ada journalctl; then journalctl -k --since "-${JAM}h" -q --no-pager 2>/dev/null; else dmesg -T 2>/dev/null; fi > "$W/kernel.log"
+local pola lv nm n contoh
+while IFS='|' read -r lv nm pola; do
+  n=$(grep -ciE "$pola" "$W/kernel.log")
+  [ "$n" -gt 0 ] || continue
+  contoh=$(grep -iE "$pola" "$W/kernel.log" | tail -1 | cut -c1-200)
+  lapor "$lv" kesehatan "$nm: $n kali dalam $JAM jam (terakhir: $contoh)"
+done <<'POLA'
+TINGGI|error I/O disk|I/O error|Buffer I/O error|blk_update_request|critical medium error|Medium Error|Unrecovered read error|end_request: I/O
+TINGGI|error filesystem|EXT4-fs error|XFS .*(corruption|Corruption|metadata I/O error|Internal error)|BTRFS (error|critical)|Remounting filesystem read-only
+TINGGI|error memori tak terkoreksi (UE)|EDAC .*UE|Uncorrected error|uncorrectable
+SEDANG|error memori terkoreksi (CE)|EDAC .*CE|Corrected error
+TINGGI|machine check / hardware error|Machine check|mce: \[Hardware Error\]|Hardware Error
+SEDANG|kehabisan memori (OOM killer)|Out of memory|oom-kill|invoked oom-killer
+SEDANG|CPU macet (lockup/hung task)|soft lockup|hard LOCKUP|blocked for more than|hung_task
+SEDANG|reset link/kontroler disk|hard resetting link|SATA link down|task abort|megaraid_sas.*(reset|FW in FAULT)|mpt3sas.*(reset|fault)
+INFO|suhu/throttle CPU|temperature above threshold|cpu clock throttled
+SEDANG|segfault proses|segfault at
+POLA
+# service gagal
+systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | grep -vE '^run-[ru][0-9a-f]+\.(service|scope)$' | grep . | while read -r u; do lapor SEDANG kesehatan "service gagal: $u"; done
+# waktu
+if ada timedatectl; then
+  [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = "no" ] && lapor SEDANG kesehatan "jam sistem tidak sinkron NTP"
+fi
+# kernel & reboot
+if [ "$PKG" = rpm ]; then
+  local kb
+  kb=$(rpm -q kernel-core kernel --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' 2>/dev/null | grep -v 'not installed' | sort -V | tail -1)
+  [ -n "$kb" ] && [ "$kb" != "$(uname -r)" ] && lapor INFO kesehatan "kernel lebih baru terpasang ($kb), yang jalan $(uname -r) — perlu reboot untuk memakainya"
+  ada needs-restarting && { needs-restarting -r >/dev/null 2>&1 || lapor INFO kesehatan "needs-restarting: sistem perlu reboot (pembaruan inti)"; }
+elif [ -f /var/run/reboot-required ]; then lapor INFO kesehatan "sistem perlu reboot (reboot-required)"; fi
+# proses zombie
+n=$(ps -eo stat= | grep -c '^Z'); [ "$n" -gt 20 ] && lapor SEDANG kesehatan "$n proses zombie"
+# VM
+if ada virsh; then
+  virsh list --all --name --state-paused 2>/dev/null | grep . | while read -r v; do lapor SEDANG kesehatan "VM dalam keadaan PAUSED: $v (sering karena disk host penuh/error)"; done
+  virsh list --all --name --state-other 2>/dev/null | grep . | while read -r v; do lapor SEDANG kesehatan "VM dalam keadaan tidak normal: $v ($(virsh domstate "$v" 2>/dev/null))"; done
+  KES_RING="$KES_RING, VM jalan $(virsh list --name 2>/dev/null | grep -c .)/$(virsh list --all --name 2>/dev/null | grep -c .)"
+  systemctl is-active -q libvirtd 2>/dev/null || systemctl is-active -q virtqemud 2>/dev/null || lapor TINGGI kesehatan "libvirtd/virtqemud tidak aktif"
+fi
+# jaringan
+for i in /sys/class/net/*; do
+  n=${i##*/}; case "$n" in lo|vnet*|tap*|veth*|virbr*|fw*) continue ;; esac
+  [ -d "$i/device" ] || continue
+  [ "$(cat "$i/operstate" 2>/dev/null)" = up ] || continue
+  e=$(( $(cat "$i/statistics/rx_errors") + $(cat "$i/statistics/tx_errors") ))
+  [ "$e" -gt 1000 ] && lapor SEDANG kesehatan "antarmuka $n: $e error rx/tx sejak boot"
+  sp=$(cat "$i/speed" 2>/dev/null); [ -n "$sp" ] && [ "$sp" -gt 0 ] 2>/dev/null && [ "$sp" -lt 1000 ] && lapor SEDANG kesehatan "antarmuka $n hanya $sp Mbps (kabel/port bermasalah?)"
+done
+for b in /proc/net/bonding/*; do
+  [ -f "$b" ] || continue
+  grep -B1 -E 'MII Status: down' "$b" | grep 'Slave Interface' | while read -r l; do lapor SEDANG kesehatan "bond ${b##*/}: anggota DOWN ($l)"; done
+done
+if [ -r /proc/sys/net/netfilter/nf_conntrack_count ]; then
+  c=$(cat /proc/sys/net/netfilter/nf_conntrack_count); m=$(cat /proc/sys/net/netfilter/nf_conntrack_max)
+  [ "$m" -gt 0 ] && [ $((c*100/m)) -ge 85 ] && lapor SEDANG kesehatan "tabel conntrack ${c}/${m} hampir penuh (koneksi baru bisa ditolak)"
+fi
+# suhu CPU
+for h in /sys/class/hwmon/hwmon*; do
+  [ "$(cat "$h/name" 2>/dev/null)" = coretemp ] || continue
+  for t in "$h"/temp*_input; do
+    v=$(( $(cat "$t") / 1000 )); [ "$v" -ge 90 ] && lapor SEDANG kesehatan "suhu CPU ${v}°C ($(cat "${t%_input}_label" 2>/dev/null))"
+  done
+done 2>/dev/null
+# file descriptor
+read -r fa _ fm < /proc/sys/fs/file-nr; [ "$fm" -gt 0 ] && [ $((fa*100/fm)) -ge 85 ] && lapor SEDANG kesehatan "file descriptor terpakai $fa dari $fm"
+lapor INFO kesehatan "$KES_RING"
+}
+
 judul "malscan-kvmnode $VERSION — $HOST — $(date '+%F %T')"
 [ "$QUIET" = 1 ] || echo "keluaran: $OUT"
 siapkan_milik_paket
+KES_RING=""
+cek_kesehatan
+if [ "$MODE" = kesehatan ]; then SKIP_RPM=1; fi
 
 # ---------- snapshot data (dipakai pemeriksaan & baseline) -------------------
 snap_listen() { ss -H -tulnp 2>/dev/null | awk '{
@@ -212,6 +355,7 @@ if [ "$MODE" = baseline ]; then
   exit 0
 fi
 
+if [ "$MODE" != kesehatan ]; then
 # =============================================================================
 # 1. Akun & akses
 # =============================================================================
@@ -478,10 +622,18 @@ for d in /tmp /var/tmp /dev/shm /run/shm /run/user /var/run/user /usr/local/tmp;
   done
 done
 # nama folder aneh di lokasi sistem ("...", ". ", spasi)
-find / -xdev \( -path /proc -o -path /sys $(for d in $VM_DIRS $EXTRA_VM_DIRS; do printf ' -o -path %s' "$d"; done) \) -prune -o \
+find /etc /root /usr /opt /var /tmp /boot /srv /home -xdev -maxdepth 8 \( -path /var/lib/mysql $(for d in $VM_DIRS $EXTRA_VM_DIRS; do printf ' -o -path %s' "$d"; done) \) -prune -o \
      -type d \( -name '...' -o -name '.. ' -o -name '. ' -o -name ' ' -o -name '.. *' \) -print 2>/dev/null | head -20 | while read -r f; do
   lapor TINGGI berkas "folder bernama menyamar (teknik penyusup): '$f'"
 done
+# sisa miner (konfigurasi xmrig, berkas rilis) di folder umum
+find /root /home /tmp /var/tmp /dev/shm /opt /usr/local /var/lib/mysql /etc -xdev -maxdepth 3 \( -path "*/vm-pool" -o -path /usr/local/virtualizor -o -path "$BASE_DIR" $(for d in $VM_DIRS $EXTRA_VM_DIRS; do printf ' -o -path %s' "$d"; done) \) -prune -o \
+     -type f \( -name 'config.json' -o -name 'config_background.json' -o -name 'SHA256SUMS' -o -iname '*xmrig*' -o -iname '*xmr-stak*' -o -name 'pools.txt' \) -size -2M -print 2>/dev/null \
+  | while read -r f; do
+      if grep -qE '"(donate-level|pools|randomx|cpu-max-threads-hint|coin)"|xmrig|stratum\+' "$f" 2>/dev/null; then
+        lapor TINGGI miner "sisa/berkas konfigurasi miner: $f ($(stat -c '%U %s byte, diubah %z' "$f" | cut -c1-60))"
+      fi
+    done
 # program di folder sistem yang tidak dimiliki paket
 for d in /usr/bin /usr/sbin /bin /sbin /usr/libexec /usr/lib/systemd /usr/lib64 /lib64; do
   [ -d "$d" ] && [ ! -L "$d" ] && find "$d" -maxdepth 1 -type f 2>/dev/null
@@ -522,9 +674,16 @@ ada chattr || lapor SEDANG rootkit "perintah chattr hilang (miner sering menghap
 for h in /root /home/*; do
   f="$h/.bash_history"
   [ -L "$f" ] && lapor SEDANG forensik "$f adalah symlink ke $(readlink "$f") (riwayat disembunyikan)"
-  [ -f "$f" ] && grep -nE "$POLA_JAHAT|history -c|unset HISTFILE|HISTSIZE=0|rm -rf /var/log|shred .*log" "$f" 2>/dev/null | tail -15 | cut -c1-250 | while read -r l; do
-    lapor SEDANG riwayat "perintah mencurigakan di $f: $l"
-  done
+  [ -f "$f" ] || continue
+  grep -nE "$POLA_JAHAT|history -c|unset HISTFILE|HISTSIZE=0|rm -rf? /var/log|shred .*log|rm -rf? .*\.bash_history" "$f" 2>/dev/null | cut -c1-200 > "$W/riwayat.tmp"
+  if [ -s "$W/riwayat.tmp" ]; then
+    n=$(wc -l < "$W/riwayat.tmp"); cp "$W/riwayat.tmp" "$W/riwayat-$(echo "$h" | tr / _).txt"
+    if grep -qiE "$POLA_MINER" "$W/riwayat.tmp"; then
+      lapor TINGGI riwayat "jejak pemasangan MINER di $f ($n baris, contoh: $(grep -iE "$POLA_MINER" "$W/riwayat.tmp" | head -2 | tr '\n' ' '))"
+    else
+      lapor SEDANG riwayat "$n perintah mencurigakan di $f (contoh: $(head -2 "$W/riwayat.tmp" | tr '\n' ' '))"
+    fi
+  fi
 done
 grep -hsE '^[^#]*(unset HISTFILE|HISTFILE=/dev/null|HISTSIZE=0)' /etc/profile /etc/profile.d/* /etc/bashrc /root/.bashrc | while read -r l; do
   lapor SEDANG forensik "riwayat shell dimatikan: $l"
@@ -746,6 +905,8 @@ else
   lapor INFO baseline "belum ada baseline (jalankan --baseline saat node bersih agar perubahan berikutnya terdeteksi)"
 fi
 
+fi  # akhir bagian keamanan
+
 # =============================================================================
 # Ringkasan
 # =============================================================================
@@ -756,6 +917,8 @@ T=$(grep -c '^TINGGI' "$LAP"); S=$(grep -c '^SEDANG' "$LAP"); I=$(grep -c '^INFO
   echo "waktu    : $TS (jendela $JAM jam)"
   echo "kernel   : $(uname -r)"
   echo "hasil    : TINGGI=$T SEDANG=$S INFO=$I"
+  echo "kesehatan: $KES_RING"
+  KT=$(grep -cE '^(TINGGI|SEDANG)	kesehatan' "$LAP"); echo "masalah kesehatan: $KT  |  temuan keamanan: $(grep -vE '^INFO|	kesehatan	' "$LAP" | grep -c .)"
   echo
   [ "$T" -gt 0 ] && { echo "== TINGGI =="; grep '^TINGGI' "$LAP" | cut -f2- | sed 's/\t/: /'; echo; }
   [ "$S" -gt 0 ] && { echo "== SEDANG =="; grep '^SEDANG' "$LAP" | cut -f2- | sed 's/\t/: /'; echo; }
