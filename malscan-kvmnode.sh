@@ -10,7 +10,7 @@
 #        <dir>/hasil/<waktu>/ringkasan.txt
 # Kode keluar: 0 bersih, 1 ada SEDANG, 2 ada TINGGI.
 # =============================================================================
-VERSION="1.1.0"
+VERSION="1.1.1"
 set -uo pipefail
 export LC_ALL=C
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -119,6 +119,13 @@ lapor() { # LEVEL KATEGORI PESAN
 judul() { [ "$QUIET" = 1 ] || printf '\n%s== %s ==%s\n' "$H" "$1" "$N"; }
 ada() { command -v "$1" >/dev/null 2>&1; }
 
+# mount jaringan (NFS/CIFS/sshfs) tidak pernah dijelajahi: bila servernya mati, find/stat macet selamanya
+NETMNT=$(awk '$3 ~ /^(nfs|nfs4|cifs|smb3|smbfs|fuse\.sshfs|9p|glusterfs|ceph|fuse\.glusterfs)$/ {print $2}' /proc/mounts 2>/dev/null | sort -u)
+PRUNE_NET=$(for m in $NETMNT; do printf ' -o -path %s' "$m"; done)
+FIND_BATAS=900
+cari() { timeout -s KILL "$FIND_BATAS" find "$@"; }
+bukan_mount_jaringan() { local d=$1 m; for m in $NETMNT; do case "$d/" in "$m"/*) return 1 ;; esac; done; return 0; }
+
 # pola baris perintah/berkas yang mencurigakan (persistence, downloader, reverse shell)
 POLA_JAHAT='(curl|wget|fetch)[^|;]*\|[[:space:]]*(ba|da|z)?sh|base64[[:space:]]+-{1,2}d|\becho[[:space:]]+[A-Za-z0-9+/=]{60,}|/dev/(tcp|udp)/|\bnc(at)?\b.*[[:space:]]-[ec][[:space:]]|socat[^#]*exec|python[23]?[^#]*(pty\.spawn|socket\.socket)|perl[^#]*-e[^#]*socket|php[^#]*-r[^#]*fsockopen|bash[[:space:]]+-i|/tmp/\.|/dev/shm/|/var/tmp/\.|chattr[[:space:]]+\+[ia]|xmrig|kinsing|kdevtmpfsi|stratum\+tcp|--donate-level|gs-netcat|gsocket|\bmkfifo\b.*\bnc\b|LD_PRELOAD='
 POLA_MINER='rx/0|herominers|--coin[= ]|\b4[0-9AB][1-9A-HJ-NP-Za-km-z]{93}\b|xmrig|xmr-stak|minerd|cpuminer|kdevtmpfsi|kinsing|kthreaddk|kthreaddi|watchbog|sysupdate|networkservice|dbused|c3pool|nanopool|minexmr|supportxmr|hashvault|moneroocean|stratum\+(tcp|ssl)|--donate-level|cryptonight|randomx|ethminer|t-rex|lolminer|nbminer|phoenixminer|srbminer|gminer|teamredminer|nheqminer|xmrminer|\bxmr\b'
@@ -150,7 +157,7 @@ bukan_paket() { # stdin: daftar path -> keluaran: path yang tidak dimiliki paket
 if [ "$MODE" = canary ]; then
   : > "$STATE/canary.sha256"
   for d in /root $VM_DIRS $EXTRA_VM_DIRS; do
-    [ -d "$d" ] || continue
+    bukan_mount_jaringan "$d" && [ -d "$d" ] || continue
     f="$d/.000-canary-jangan-dihapus.docx"
     { echo "Berkas umpan malscan-kvmnode. Jangan diubah atau dihapus."
       echo "Bila isinya berubah, kemungkinan ada ransomware yang mengenkripsi folder ini."
@@ -193,8 +200,15 @@ while read -r fs size used avail pct mnt; do
   elif [ "$p" -ge 85 ]; then lapor INFO kesehatan "disk $mnt terpakai $pct (sisa $avail)"; fi
 done < <(df -hPT -x tmpfs -x devtmpfs -x overlay -x squashfs -x efivarfs -x nfs -x nfs4 -x fuse.sshfs 2>/dev/null | awk 'NR>1{print $1,$3,$4,$5,$6,$7}')
 KES_RING="$KES_RING, disk tertinggi ${dmax}%"
-df -iP -x tmpfs -x devtmpfs -x overlay -x squashfs -x efivarfs -x vfat 2>/dev/null | awk 'NR>1 && $5+0>=90 {print $6, $5}' | while read -r m p; do
+df -iP -x tmpfs -x devtmpfs -x overlay -x squashfs -x efivarfs -x vfat -x nfs -x nfs4 -x cifs -x fuse.sshfs 2>/dev/null | awk 'NR>1 && $5+0>=90 {print $6, $5}' | while read -r m p; do
   lapor SEDANG kesehatan "inode $m terpakai $p"
+done
+# mount jaringan yang menggantung (server tujuan mati)
+local m src
+for m in $NETMNT; do
+  src=$(awk -v m="$m" '$2==m{print $1; exit}' /proc/mounts)
+  if timeout -s KILL 8 stat -f "$m" >/dev/null 2>&1; then lapor INFO kesehatan "mount jaringan $m dari $src: menjawab"
+  else lapor TINGGI kesehatan "mount jaringan $m dari $src MENGGANTUNG (server tidak menjawab) — proses yang menyentuhnya akan macet; lepas dengan umount -f -l $m dan cek /etc/fstab"; fi
 done
 # filesystem yang jadi read-only
 findmnt -rno TARGET,FSTYPE,OPTIONS 2>/dev/null | awk '$2 ~ /^(ext[234]|xfs|btrfs|zfs)$/ && $3 ~ /(^|,)ro(,|$)/ {print $1}' | while read -r m; do
@@ -324,7 +338,7 @@ snap_cron() {
 snap_suid() {
   local roots=/
   [ "$CEPAT" = 1 ] && roots="/usr /bin /sbin /tmp /var/tmp /dev/shm /root /etc /opt"
-  find $roots -xdev \( -path /proc -o -path /sys $(for d in $VM_DIRS $EXTRA_VM_DIRS; do printf ' -o -path %s' "$d"; done) \) -prune -o \
+  cari $roots -xdev \( -path /proc -o -path /sys $PRUNE_NET $(for d in $VM_DIRS $EXTRA_VM_DIRS; do printf ' -o -path %s' "$d"; done) \) -prune -o \
        -type f -perm /6000 -print 2>/dev/null | sort; }
 snap_keys() {
   getent passwd | awk -F: '{print $1":"$6}' | while IFS=: read -r u h; do
@@ -622,12 +636,12 @@ for d in /tmp /var/tmp /dev/shm /run/shm /run/user /var/run/user /usr/local/tmp;
   done
 done
 # nama folder aneh di lokasi sistem ("...", ". ", spasi)
-find /etc /root /usr /opt /var /tmp /boot /srv /home -xdev -maxdepth 8 \( -path /var/lib/mysql $(for d in $VM_DIRS $EXTRA_VM_DIRS; do printf ' -o -path %s' "$d"; done) \) -prune -o \
+cari /etc /root /usr /opt /var /tmp /boot /srv /home -xdev -maxdepth 8 \( -path /var/lib/mysql $PRUNE_NET $(for d in $VM_DIRS $EXTRA_VM_DIRS; do printf ' -o -path %s' "$d"; done) \) -prune -o \
      -type d \( -name '...' -o -name '.. ' -o -name '. ' -o -name ' ' -o -name '.. *' \) -print 2>/dev/null | head -20 | while read -r f; do
   lapor TINGGI berkas "folder bernama menyamar (teknik penyusup): '$f'"
 done
 # sisa miner (konfigurasi xmrig, berkas rilis) di folder umum
-find /root /home /tmp /var/tmp /dev/shm /opt /usr/local /var/lib/mysql /etc -xdev -maxdepth 3 \( -path "*/vm-pool" -o -path /usr/local/virtualizor -o -path "$BASE_DIR" $(for d in $VM_DIRS $EXTRA_VM_DIRS; do printf ' -o -path %s' "$d"; done) \) -prune -o \
+cari /root /home /tmp /var/tmp /dev/shm /opt /usr/local /var/lib/mysql /etc -xdev -maxdepth 3 \( -path "*/vm-pool" $PRUNE_NET -o -path /usr/local/virtualizor -o -path "$BASE_DIR" $(for d in $VM_DIRS $EXTRA_VM_DIRS; do printf ' -o -path %s' "$d"; done) \) -prune -o \
      -type f \( -name 'config.json' -o -name 'config_background.json' -o -name 'SHA256SUMS' -o -iname '*xmrig*' -o -iname '*xmr-stak*' -o -name 'pools.txt' \) -size -2M -print 2>/dev/null \
   | while read -r f; do
       if grep -qE '"(donate-level|pools|randomx|cpu-max-threads-hint|coin)"|xmrig|stratum\+' "$f" 2>/dev/null; then
@@ -728,7 +742,7 @@ fi
 judul "8. Webshell di panel/web"
 POLA_WEBSHELL='eval[[:space:]]*\([[:space:]]*(base64_decode|gzinflate|gzuncompress|str_rot13|strrev|rawurldecode|hex2bin)|assert[[:space:]]*\([[:space:]]*\$_(POST|GET|REQUEST|COOKIE)|(system|shell_exec|passthru|exec|popen|proc_open|pcntl_exec)[[:space:]]*\([[:space:]]*\$_(POST|GET|REQUEST|COOKIE|SERVER)|preg_replace[[:space:]]*\([^)]*/e["'"'"']|FilesMan|WSOsetcookie|b374k|IndoXploit|\bc99sh|r57shell|AlfaTeam|ALFA_DATA|tinyfilemanager|Tiny File Manager|\$\{"\\x47LOBALS"\}|create_function[[:space:]]*\([^)]*\$_|gzinflate\(base64_decode|\$_(POST|GET|REQUEST)\[[^]]+\][[:space:]]*\([[:space:]]*\$_(POST|GET|REQUEST)|move_uploaded_file[[:space:]]*\([[:space:]]*\$_FILES[^;]*\$_(GET|POST|REQUEST)'
 WEB_DIRS=""
-for d in /usr/local/virtualizor /usr/local/emps/www /usr/local/emps/html /var/www /usr/share/nginx /home/*/public_html; do [ -d "$d" ] && WEB_DIRS="$WEB_DIRS $d"; done
+for d in /usr/local/virtualizor /usr/local/emps/www /usr/local/emps/html /var/www /usr/share/nginx /home/*/public_html; do bukan_mount_jaringan "$d" && [ -d "$d" ] && WEB_DIRS="$WEB_DIRS $d"; done
 if [ -n "$WEB_DIRS" ]; then
   find $WEB_DIRS -xdev -type f \( -iname '*.php' -o -iname '*.phtml' -o -iname '*.phar' -o -iname '*.php[0-9]' -o -iname '*.inc' -o -iname '*.ico' -o -iname '*.suspected' \) -size -3M 2>/dev/null > "$W/php.txt"
   while read -r f; do
@@ -753,9 +767,9 @@ done
 judul "9. Ransomware"
 CARI_DIRS="/root /etc /opt /var/lib/libvirt /var/virtualizor /usr/local/virtualizor /srv /mnt /media /backup"
 for d in $VM_DIRS $EXTRA_VM_DIRS /home; do CARI_DIRS="$CARI_DIRS $d"; done
-ADA_DIRS=""; for d in $CARI_DIRS; do [ -d "$d" ] && ADA_DIRS="$ADA_DIRS $d"; done
+ADA_DIRS=""; for d in $CARI_DIRS; do bukan_mount_jaringan "$d" && [ -d "$d" ] && ADA_DIRS="$ADA_DIRS $d"; done
 # 9a. catatan tebusan
-find / $ADA_DIRS -xdev -maxdepth 4 -type f \( -iname '*decrypt*' -o -iname '*how_to_*' -o -iname '*how-to-*' -o -iname 'restore*files*' -o -iname '*recover*files*' \
+cari / $ADA_DIRS -xdev -maxdepth 4 \( -path /proc $PRUNE_NET \) -prune -o -type f \( -iname '*decrypt*' -o -iname '*how_to_*' -o -iname '*how-to-*' -o -iname 'restore*files*' -o -iname '*recover*files*' \
      -o -iname '*_readme.txt' -o -iname 'readme_for_*' -o -iname '*ransom*' -o -iname '!!!*' -o -iname '*.hta' -o -iname '*unlock*files*' \
      -o -iname 'akira_readme*' -o -iname 'readme.blacksuit*' -o -iname '*restore-my-files*' -o -iname '*-readme.txt' -o -iname '*_info.txt' -o -iname 'read_me*.txt' \
      -o -iname '*.args' -o -iname '*encrypted*' \) -size -2M 2>/dev/null | grep -vE '^/(proc|sys|usr/share|usr/lib|usr/lib64|usr/bin|usr/sbin|usr/libexec|bin|sbin|lib|lib64)/|/site-packages/|/node_modules/|/python[0-9.]+/' | sort -u | head -50 | while read -r f; do
@@ -767,7 +781,7 @@ find / $ADA_DIRS -xdev -maxdepth 4 -type f \( -iname '*decrypt*' -o -iname '*how
 done
 # 9b. ekstensi berkas terenkripsi
 POLA_EXT=$(printf '%s\n' $RANSOM_EXT | sed 's/.*/\\.&$/' | paste -sd'|')
-find $ADA_DIRS -xdev -type f -size +0 2>/dev/null | grep -iE "$POLA_EXT" | grep -vE '\.(pem|key)\.enc$|/usr/share/|\.git/' > "$W/ext-ransom.txt"
+cari $ADA_DIRS -xdev \( -path /proc $PRUNE_NET \) -prune -o -type f -size +0 -print 2>/dev/null | grep -iE "$POLA_EXT" | grep -vE '\.(pem|key)\.enc$|/usr/share/|\.git/' > "$W/ext-ransom.txt"
 if [ -s "$W/ext-ransom.txt" ]; then
   n=$(wc -l < "$W/ext-ransom.txt")
   if [ "$n" -ge 20 ]; then lapor TINGGI ransomware "$n berkas berekstensi ransomware (contoh: $(head -3 "$W/ext-ransom.txt" | tr '\n' ' '); daftar: data/ext-ransom.txt)"
@@ -776,7 +790,7 @@ fi
 # 9c. header disk VM & berkas backup (ransomware hypervisor mengenkripsi awal berkas)
 {
   grep -hoE "<source (file|dev)='[^']+'" /etc/libvirt/qemu/*.xml 2>/dev/null | sed -E "s/<source (file|dev)='//; s/'$//"
-  for d in $VM_DIRS $EXTRA_VM_DIRS; do [ -d "$d" ] && find "$d" -maxdepth 3 -type f \( -iname '*.qcow2' -o -iname '*.img' -o -iname '*.raw' -o -iname '*.vmdk' -o -iname '*.vdi' -o -iname '*.vhd*' -o -iname '*.gz' -o -iname '*.zst' -o -iname '*.tar' -o -iname '*.iso' -o -iname '*.inf' \) 2>/dev/null; done
+  for d in $VM_DIRS $EXTRA_VM_DIRS; do bukan_mount_jaringan "$d" && [ -d "$d" ] && cari "$d" -maxdepth 3 -type f \( -iname '*.qcow2' -o -iname '*.img' -o -iname '*.raw' -o -iname '*.vmdk' -o -iname '*.vdi' -o -iname '*.vhd*' -o -iname '*.gz' -o -iname '*.zst' -o -iname '*.tar' -o -iname '*.iso' -o -iname '*.inf' \) 2>/dev/null; done
 } | sort -u > "$W/disk-vm.txt"
 python3 - "$W/disk-vm.txt" >> "$LAP.disk" 2>/dev/null <<'PY'
 import sys, os, math, stat
@@ -858,7 +872,7 @@ for d in /proc/[0-9]*; do
   done
 done
 # ledakan perubahan berkas dalam 1 jam (tanda enkripsi massal)
-n=$(find /root /etc /opt /home -xdev -type f -mmin -60 2>/dev/null | grep -vE "$(echo $VM_DIRS $EXTRA_VM_DIRS | sed 's/ /|/g')|^$BASE_DIR|/\.cache/" | wc -l)
+n=$(cari /root /etc /opt /home -xdev \( -path /proc $PRUNE_NET \) -prune -o -type f -mmin -60 -print 2>/dev/null | grep -vE "$(echo $VM_DIRS $EXTRA_VM_DIRS | sed 's/ /|/g')|^$BASE_DIR|/\.cache/" | wc -l)
 [ "$n" -gt 1000 ] && lapor SEDANG ransomware "$n berkas berubah dalam 1 jam terakhir di /root /etc /opt /home (cek apakah wajar)"
 # canary
 if [ -s "$STATE/canary.sha256" ]; then

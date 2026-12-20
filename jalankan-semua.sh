@@ -105,10 +105,15 @@ wait
     st=$(awk '{print $2}' "$d/status" 2>/dev/null)
     case "$st" in GAGAL*|GALAT*) printf '\n%s: %s — %s\n' "$(basename "$d")" "$st" "$(head -c 300 "$d/galat.txt" 2>/dev/null)" ;; esac
   done
+  printf '\n== lokasi\n'
+  printf 'server pengumpul : %s\n' "$(hostname -f 2>/dev/null || hostname)"
+  printf 'folder hasil     : %s\n' "$OUT"
+  printf 'detail per node  : %s/<node>/laporan.tsv dan ringkasan.txt\n' "$OUT"
+  printf 'hasil terakhir   : %s/terakhir\n' "$OUTBASE"
+  printf 'di tiap node     : /opt/malscan-kvmnode/hasil/terakhir/ (data mentah di data/)\n'
+  printf 'karantina node   : /opt/malscan-kvmnode/karantina/ (tiap folder punya manifest.tsv)\n'
 } > "$OUT/RINGKASAN.txt"
 cat "$OUT/RINGKASAN.txt"
-echo
-echo "detail per node: $OUT/<node>/laporan.tsv"
 ln -sfn "$OUT" "$OUTBASE/terakhir"
 ls -1d "$OUTBASE"/2* 2>/dev/null | sort | head -n -"$SIMPAN" | xargs -r rm -rf
 

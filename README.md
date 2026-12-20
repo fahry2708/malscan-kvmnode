@@ -125,7 +125,7 @@ SMTP_PASS="..."
 EMAIL_HANYA_MASALAH=0                          # 1 = kirim hanya bila ada masalah
 ```
 
-Subjek email diberi tanda `[TINGGI]`, `[SEDANG]`, atau `[BERSIH]`. Isinya tabel semua node (beserta beban, RAM, disk, dan jumlah VM), lalu semua temuan TINGGI dan SEDANG. Laporan lengkap tiap node ikut dilampirkan.
+Subjek email diberi tanda `[TINGGI]`, `[SEDANG]`, atau `[BERSIH]`. Isinya tabel semua node (beserta beban, RAM, disk, dan jumlah VM), lalu semua temuan TINGGI dan SEDANG. Laporan lengkap tiap node ikut dilampirkan. Di bagian akhir email tercantum lokasi folder hasil di server pengumpul dan di tiap node, jadi mudah dicari saat perlu dicek.
 
 Jadwalkan setiap hari dengan `contrib/cron-jalankan-semua`:
 
@@ -193,6 +193,7 @@ Salin `contrib/malscan-kvmnode.conf.example` ke `/etc/malscan-kvmnode.conf`. Var
 ## Batasan
 
 - Rootkit kernel yang canggih bisa menipu semua alat yang berjalan di sistem yang sama. Bila ada temuan TINGGI di bagian rootkit, periksa ulang dari media live/rescue.
+- Mount jaringan (NFS, CIFS, sshfs, …) **tidak dijelajahi**. Kalau server tujuannya mati, `find` bisa macet selamanya; mount yang menggantung justru dilaporkan TINGGI di bagian kesehatan. Setiap pencarian berkas juga diberi batas waktu.
 - Skrip ini **tidak memindai isi di dalam VM**. Pemeriksaan header disk hanya mendeteksi disk yang dienkripsi dari sisi host (pola ransomware hypervisor seperti ESXiArgs/Babyk/Akira untuk Linux).
 - Tanpa baseline, kunci SSH/user/port yang sudah ada sebelum pindaian pertama tidak bisa dibedakan dari yang sah. Buat baseline sesegera mungkin setelah node dipastikan bersih.
 
