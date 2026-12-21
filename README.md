@@ -127,6 +127,20 @@ EMAIL_HANYA_MASALAH=0                          # 1 = kirim hanya bila ada masala
 
 Subjek email diberi tanda `[TINGGI]`, `[SEDANG]`, atau `[BERSIH]`. Isinya tabel semua node (beserta beban, RAM, disk, dan jumlah VM), lalu semua temuan TINGGI dan SEDANG. Laporan lengkap tiap node ikut dilampirkan. Di bagian akhir email tercantum lokasi folder hasil di server pengumpul dan di tiap node, jadi mudah dicari saat perlu dicek.
 
+#### Email langsung dari tiap node (sejak v1.2.0)
+
+Tanpa server pengumpul: pasang skrip di tiap node, isi `EMAIL_KE`, `EMAIL_DARI`, dan `SMTP_*` di `/etc/malscan-kvmnode.conf` (chmod 600), lalu jadwalkan dengan `contrib/cron-node`:
+
+```bash
+install -m 700 malscan-kvmnode.sh /opt/malscan-kvmnode/malscan-kvmnode.sh
+cp contrib/cron-node /etc/cron.d/malscan-kvmnode
+/opt/malscan-kvmnode/malscan-kvmnode.sh -q --email     # uji sekali
+```
+
+Tiap node mengirim satu email: subjek `[TINGGI|SEDANG|BERSIH] malscan-kvmnode <node>: TINGGI=… SEDANG=…`, isi ringkasan node itu, lokasi folder hasil di node, dan `laporan.tsv` sebagai lampiran.
+
+#### Lewat server pengumpul
+
 Jadwalkan setiap hari dengan `contrib/cron-jalankan-semua`:
 
 ```bash

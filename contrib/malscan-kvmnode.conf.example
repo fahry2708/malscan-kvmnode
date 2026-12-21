@@ -7,3 +7,12 @@
 # ALLOW_LISTEN_PROC="$ALLOW_LISTEN_PROC zabbix_agentd"
 # SUID_DIKENAL="$SUID_DIKENAL /usr/local/bin/alat-saya"
 # INTEGRITAS_DIKENAL="$INTEGRITAS_DIKENAL /usr/lib/python3.9/site-packages/paket/berkas.py"
+
+# --- email dari node ini (opsi --email, mis. dari contrib/cron-node) ---
+# EMAIL_KE="admin@example.com"
+# EMAIL_DARI="malscan@example.com"
+# SMTP_HOST="mail.example.com"
+# SMTP_PORT=587            # 587/25 = STARTTLS bila ditawarkan, 465 = SSL
+# SMTP_USER="malscan@example.com"
+# SMTP_PASS=""             # berkas ini sebaiknya chmod 600
+# EMAIL_HANYA_MASALAH=0    # 1 = kirim hanya bila ada TINGGI/SEDANG

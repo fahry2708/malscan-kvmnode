@@ -10,7 +10,7 @@
 #        <dir>/hasil/<waktu>/ringkasan.txt
 # Kode keluar: 0 bersih, 1 ada SEDANG, 2 ada TINGGI.
 # =============================================================================
-VERSION="1.1.1"
+VERSION="1.2.0"
 set -uo pipefail
 export LC_ALL=C
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -18,6 +18,12 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # ---------- bawaan (bisa ditimpa lewat berkas konfigurasi) --------------------
 BASE_DIR="${MALSCAN_DIR:-/opt/malscan-kvmnode}"
 KONF="/etc/malscan-kvmnode.conf"
+# email ringkasan dari node ini (--email); isi di berkas konfigurasi
+KIRIM_EMAIL=0
+EMAIL_KE=""                # penerima, dipisah spasi
+EMAIL_DARI=""
+SMTP_HOST="localhost"; SMTP_PORT=25; SMTP_USER=""; SMTP_PASS=""
+EMAIL_HANYA_MASALAH=0      # 1 = kirim hanya bila ada TINGGI/SEDANG
 JAM=72                       # jendela "baru diubah" (jam)
 VM_DIRS="/home/vm-pool /var/lib/libvirt/images /var/virtualizor/kvm /home/backup"
 EXTRA_VM_DIRS=""
@@ -61,6 +67,8 @@ Pemakaian: malscan-kvmnode [opsi]
   --pasang-canary     taruh berkas umpan ransomware di folder VM & /root
   --dir DIR           folder kerja (bawaan $BASE_DIR, atau env MALSCAN_DIR)
   --konfig FILE       berkas konfigurasi (bawaan $KONF)
+  --email             kirim ringkasan + laporan.tsv lewat SMTP (EMAIL_KE dll.
+                      diisi di berkas konfigurasi); cocok untuk cron di node
   -q, --diam          hanya cetak ringkasan
   -v, --versi         tampilkan versi
   -h, --bantuan       bantuan ini
@@ -78,6 +86,7 @@ while [ $# -gt 0 ]; do
     --pasang-canary) MODE=canary ;;
     --dir) BASE_DIR="${2:?}"; shift ;;
     --konfig) KONF="${2:?}"; shift ;;
+    --email) KIRIM_EMAIL=1 ;;
     -q|--diam) QUIET=1 ;;
     -v|--versi) echo "malscan-kvmnode $VERSION"; exit 0 ;;
     -h|--bantuan) pakai; exit 0 ;;
@@ -943,6 +952,50 @@ chmod -R go-rwx "$BASE_DIR/hasil" 2>/dev/null
 ls -1d "$BASE_DIR"/hasil/2* 2>/dev/null | sort | head -n -30 | xargs -r rm -rf
 printf '\n%sRINGKASAN%s %s: %sTINGGI=%s%s  %sSEDANG=%s%s  INFO=%s\n' "$H" "$N" "$HOST" "$M" "$T" "$N" "$K" "$S" "$N" "$I"
 echo "laporan : $OUT/ringkasan.txt"
+
+# ---------- email ringkasan (--email) ----------
+if [ "$KIRIM_EMAIL" = 1 ]; then
+  if [ -z "$EMAIL_KE" ] || [ -z "$EMAIL_DARI" ]; then
+    echo "email : EMAIL_KE/EMAIL_DARI belum diisi di $KONF" >&2
+  elif [ "$EMAIL_HANYA_MASALAH" = 1 ] && [ "$T" -eq 0 ] && [ "$S" -eq 0 ]; then
+    echo "email : tidak dikirim (bersih, EMAIL_HANYA_MASALAH=1)"
+  elif ! command -v python3 >/dev/null; then
+    echo "email : python3 tidak ada" >&2
+  else
+    if [ "$T" -gt 0 ]; then tanda="[TINGGI]"; elif [ "$S" -gt 0 ]; then tanda="[SEDANG]"; else tanda="[BERSIH]"; fi
+    SUBJ="$tanda malscan-kvmnode $HOST: TINGGI=$T SEDANG=$S INFO=$I — $(date +%F)" \
+    RING="$OUT/ringkasan.txt" LAPF="$LAP" HASILDIR="$OUT" BASED="$BASE_DIR" NODE="$HOST" \
+    EMAIL_KE="$EMAIL_KE" EMAIL_DARI="$EMAIL_DARI" SMTP_HOST="$SMTP_HOST" SMTP_PORT="$SMTP_PORT" \
+    SMTP_USER="$SMTP_USER" SMTP_PASS="$SMTP_PASS" python3 - <<'PYEOF' && echo "email : terkirim ke $EMAIL_KE" || echo "email : GAGAL dikirim" >&2
+import os, smtplib, ssl
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
+e = os.environ
+m = EmailMessage()
+m["Subject"] = e["SUBJ"]; m["From"] = e["EMAIL_DARI"]; m["To"] = ", ".join(e["EMAIL_KE"].split())
+m["Date"] = formatdate(localtime=True); m["Message-ID"] = make_msgid(domain=e["EMAIL_DARI"].split("@")[-1])
+body = open(e["RING"], encoding="utf-8", errors="replace").read()
+body += ("\n== lokasi di node " + e["NODE"] + " ==\n"
+         "folder hasil : " + e["HASILDIR"] + "\n"
+         "laporan      : " + e["LAPF"] + "\n"
+         "hasil terakhir: " + e["BASED"] + "/hasil/terakhir\n"
+         "semua hasil  : " + e["BASED"] + "/hasil/ (30 terakhir)\n")
+m.set_content(body)
+data = open(e["LAPF"], "rb").read()
+if data:
+    m.add_attachment(data, maintype="text", subtype="tab-separated-values", filename=e["NODE"] + "-laporan.tsv")
+port = int(e.get("SMTP_PORT") or 25); host = e.get("SMTP_HOST") or "localhost"
+ctx = ssl.create_default_context()
+s = smtplib.SMTP_SSL(host, port, timeout=60, context=ctx) if port == 465 else smtplib.SMTP(host, port, timeout=60)
+s.ehlo()
+if port != 465 and s.has_extn("starttls"):
+    s.starttls(context=ctx); s.ehlo()
+if e.get("SMTP_USER"):
+    s.login(e["SMTP_USER"], e.get("SMTP_PASS", ""))
+s.send_message(m); s.quit()
+PYEOF
+  fi
+fi
 [ "$T" -gt 0 ] && exit 2
 [ "$S" -gt 0 ] && exit 1
 exit 0

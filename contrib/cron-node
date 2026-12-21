@@ -1,0 +1,5 @@
+# /etc/cron.d/malscan-kvmnode — di TIAP node: pindai node ini setiap hari lalu kirim email sendiri.
+# Isi EMAIL_KE, EMAIL_DARI, SMTP_* di /etc/malscan-kvmnode.conf (lihat malscan-kvmnode.conf.example).
+# Geser menitnya per node agar tidak semua node memindai dan mengirim bersamaan,
+# dan atur jamnya agar tidak bentrok dengan jadwal backup VM.
+30 6 * * * root nice -n 19 ionice -c3 /opt/malscan-kvmnode/malscan-kvmnode.sh -q --email > /opt/malscan-kvmnode/jalan-terakhir.log 2>&1
