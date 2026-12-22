@@ -10,7 +10,7 @@
 #        <dir>/hasil/<waktu>/ringkasan.txt
 # Kode keluar: 0 bersih, 1 ada SEDANG, 2 ada TINGGI.
 # =============================================================================
-VERSION="1.2.0"
+VERSION="1.3.0"
 set -uo pipefail
 export LC_ALL=C
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -564,7 +564,7 @@ t=$(cat /proc/sys/kernel/tainted 2>/dev/null || echo 0)
 [ $(( t & 8192 )) -ne 0 ] && lapor SEDANG kernel "kernel tainted: modul TANPA tanda tangan dimuat (tainted=$t)"
 for f in /reptile /lib/udev/reptile /usr/share/.../ /dev/.lib /dev/.rd /dev/.udev/rules.d /usr/lib/.lib /usr/lib/libamplify.so /lib/libsh.so /usr/bin/.sshd /usr/sbin/.sshd \
          /etc/rc.d/init.d/selinux /etc/rc.d/init.d/DbSecuritySpt /usr/bin/bsd-port /usr/bin/pojie /usr/lib/libsystem.so /lib/libkeyutils.so.1.9 \
-         /usr/lib64/libkeyutils.so.1.9 /lib64/libkeyutils.so.1.3.2 /usr/bin/kdevtmpfsi /usr/bin/kinsing /etc/kinsing /tmp/kdevtmpfsi /var/tmp/kinsing \
+         /usr/lib64/libkeyutils.so.1.9 /lib64/libkeyutils.so.1.3.2 /usr/lib64/libkeyutils.so.1.10.2 /lib64/libkeyutils.so.1.10.2 /usr/bin/kdevtmpfsi /usr/bin/kinsing /etc/kinsing /tmp/kdevtmpfsi /var/tmp/kinsing \
          /usr/local/lib/libprocesshider.so /usr/local/lib/libsystem.so /etc/ld.so.preload.bak /usr/lib/systemd/system/systemd-network.service \
          /usr/bin/.bash /usr/sbin/.bash /dev/shm/.x /tmp/.ICE-unix/.x /usr/share/.ssh; do
   [ -e "$f" ] && lapor TINGGI rootkit "berkas/folder rootkit/malware dikenal ada: $f"
@@ -579,6 +579,50 @@ find /lib64/security /usr/lib64/security /lib/security /usr/lib/security /lib/x8
   lapor TINGGI rootkit "modul PAM bukan dari paket (pencuri password/backdoor login): $f"
 done
 grep -hsE 'pam_exec\.so' /etc/pam.d/* | grep -v '^#' | while read -r l; do lapor SEDANG rootkit "pam_exec dipakai di PAM: $l"; done
+
+# berkas yang DISEMBUNYIKAN: nama ada di folder versi disk (dibaca mentah lewat xfs_db/debugfs,
+# tanpa lewat kernel/libc) tapi tidak terlihat oleh ls. Rootkit kernel tidak bisa menipu cara ini.
+# Contoh nyata: libkeyutils palsu SUID root yang tidak terlihat oleh ls/stat/find.
+isi_mentah() { # FOLDER -> daftar nama entri versi disk (kosong bila tidak bisa)
+  local d=$1 src fs ino blks b
+  src=$(findmnt -n -o SOURCE --target "$d" 2>/dev/null | head -1); fs=$(findmnt -n -o FSTYPE --target "$d" 2>/dev/null | head -1)
+  ino=$(stat -c %i "$d" 2>/dev/null) || return 0
+  case "$fs" in
+    xfs)
+      ada xfs_db || return 0
+      if xfs_db -r -c "inode $ino" -c ls "$src" >/dev/null 2>&1; then
+        xfs_db -r -c "inode $ino" -c ls "$src" 2>/dev/null | awk 'NF>=6 && $1 ~ /^[0-9]+$/ {print $6}'
+      else  # xfs_db lama (EL8) belum punya "ls": baca blok data folder satu per satu
+        blks=$(xfs_db -r -c "inode $ino" -c bmap "$src" 2>/dev/null | awk '{for(i=1;i<=NF;i++){if($i=="offset")o=$(i+1); if($i=="count")c=$(i+1)} if(o<8388608 && c<4096) for(j=0;j<c;j++) print o+j}')
+        if [ -z "$blks" ]; then xfs_db -r -c "inode $ino" -c print "$src" 2>/dev/null
+        else for b in $blks; do xfs_db -r -c "inode $ino" -c "dblock $b" -c print "$src" 2>/dev/null; done; fi \
+          | sed -nE 's/.*name = "(.*)"$/\1/p'
+      fi ;;
+    ext2|ext3|ext4)
+      ada debugfs || return 0
+      debugfs -c -R "ls -p <$ino>" "$src" 2>/dev/null | awk -F/ 'NF>=7 && $2!="0" {print $6}' ;;
+  esac
+}
+if ada xfs_db || ada debugfs; then
+  dilihat=" "
+  for d in /usr/lib64 /lib64 /usr/lib/x86_64-linux-gnu /lib/x86_64-linux-gnu /usr/lib /usr/bin /usr/sbin /bin /sbin /usr/libexec \
+           /usr/local/bin /usr/local/sbin /usr/local/lib /etc /etc/ld.so.conf.d /etc/cron.d /etc/systemd/system /usr/lib/systemd/system \
+           /lib/systemd/system /etc/pam.d /root /root/.ssh /var/spool/cron /lib64/security /usr/lib64/security /usr/lib/x86_64-linux-gnu/security; do
+    [ -d "$d" ] || continue
+    r=$(readlink -f "$d"); case "$dilihat" in *" $r "*) continue ;; esac; dilihat="$dilihat$r "
+    bukan_mount_jaringan "$r" || continue
+    mentah=$(isi_mentah "$r" | grep -vxE '\.|\.\.' | sort -u)
+    [ -z "$mentah" ] && continue
+    comm -23 <(printf '%s\n' "$mentah") <(ls -A "$r" 2>/dev/null | sort -u) \
+      | grep -vE '^$|\.(tmp|swp|lock|pid|new)$|^\.?#|~$|^tmp\.|^sess_' | while read -r f; do
+        # berkas yang baru saja dihapus bisa masih tercatat di disk: pastikan memang tidak bisa dibuka
+        [ -e "$r/$f" ] && continue
+        lapor TINGGI rootkit "berkas DISEMBUNYIKAN (ada di disk, tidak terlihat oleh ls/stat): $r/$f"
+      done
+  done
+else
+  lapor INFO rootkit "xfs_db/debugfs tidak ada: pemeriksaan berkas tersembunyi dilewati"
+fi
 
 # =============================================================================
 # 5. Persistence: cron, systemd, profile, rc.local, udev, at
